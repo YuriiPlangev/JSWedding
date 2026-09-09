@@ -1,5 +1,21 @@
 import { supabase } from '../lib/supabase';
+import { presentationServiceExtended } from './weddingService';
 import type { ContractorDocument, CustomPresentation, Wedding } from '../types';
+
+function normalizeRpcPresentations(data: unknown): CustomPresentation[] {
+  if (Array.isArray(data)) {
+    return data as CustomPresentation[];
+  }
+  if (typeof data === 'string') {
+    try {
+      const parsed = JSON.parse(data);
+      return Array.isArray(parsed) ? (parsed as CustomPresentation[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
 
 /**
  * Service for managing contractor access and contractor documents.
@@ -368,8 +384,9 @@ export const contractorService = {
         if (tokenError) {
           return { presentations: [], error: tokenError.message };
         }
-        const list = Array.isArray(tokenData) ? tokenData : [];
-        return { presentations: list as CustomPresentation[], error: null };
+        const list = normalizeRpcPresentations(tokenData);
+        const presentations = await presentationServiceExtended.resolvePresentationImageUrls(list);
+        return { presentations, error: null };
       }
 
       const { data, error } = await supabase.rpc('get_contractor_presentations_by_access_slug', {
@@ -381,7 +398,9 @@ export const contractorService = {
         return { presentations: [], error: error.message };
       }
 
-      return { presentations: (Array.isArray(data) ? data : []) as CustomPresentation[], error: null };
+      const list = normalizeRpcPresentations(data);
+      const presentations = await presentationServiceExtended.resolvePresentationImageUrls(list);
+      return { presentations, error: null };
     } catch (error) {
       console.error('Error fetching contractor presentations by access:', error);
       return { presentations: [], error: 'Unexpected error occurred' };

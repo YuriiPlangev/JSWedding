@@ -1887,7 +1887,64 @@ export const contractorPaymentService = {
 };
 
 // ============ РАСШИРЕННЫЙ СЕРВИС ПРЕЗЕНТАЦИЙ С PDF-TO-IMAGES ============
+
+async function resolvePresentationImageUrls(presentations: any[]): Promise<any[]> {
+  for (const p of presentations) {
+    if (!p.image_urls || !Array.isArray(p.image_urls)) continue;
+
+    const resolved: string[] = [];
+    for (const img of p.image_urls) {
+      try {
+        if (!img) continue;
+        if (/^https?:\/\//i.test(img)) {
+          resolved.push(img);
+          continue;
+        }
+
+        const pathMatch = img.match(/^(presentations\/.+|wedding-documents\/.+)$/);
+        if (pathMatch) {
+          const filePath = pathMatch[0];
+          try {
+            const { data: urlData, error: urlError } = await supabase.storage
+              .from(filePath.startsWith('presentations/') ? 'presentations' : 'wedding-documents')
+              .createSignedUrl(filePath.replace(/^[^/]+\//, ''), 60 * 60 * 24 * 365);
+
+            if (urlError) {
+              console.error('Error creating signed URL for', filePath, urlError);
+            }
+            if (urlData?.signedUrl) {
+              resolved.push(urlData.signedUrl);
+              continue;
+            }
+          } catch (err) {
+            console.error('Signed URL creation failed for', img, err);
+          }
+        }
+
+        try {
+          const { data: publicData } = supabase.storage.from('presentations').getPublicUrl(img);
+          if (publicData?.publicUrl) {
+            resolved.push(publicData.publicUrl);
+            continue;
+          }
+        } catch {
+          // ignore
+        }
+
+        resolved.push(img);
+      } catch (innerErr) {
+        console.error('Error resolving image URL:', img, innerErr);
+      }
+    }
+
+    p.image_urls = resolved;
+  }
+
+  return presentations;
+}
+
 export const presentationServiceExtended = {
+  resolvePresentationImageUrls,
   // Загрузить PDF файл в Supabase Storage
   async uploadPresentationPdf(weddingId: string, pdfFile: File): Promise<string> {
     // Проверяем параметры
@@ -1912,7 +1969,7 @@ export const presentationServiceExtended = {
     weddingId: string,
     title: string,
     pdfFilePath: string,
-    typeParam: string = 'wedding'
+    audience: 'client' | 'contractor' = 'client'
   ): Promise<{ id: string; wedding_id: string; title: string; pdf_file_path: string; image_urls?: string[] }> {
     // Проверяем параметры
     console.log('createPresentation called with:', { weddingId, title, pdfFilePath });
@@ -1935,7 +1992,8 @@ export const presentationServiceExtended = {
         wedding_id: weddingId,
         title,
         pdf_file_path: pdfFilePath,
-        type: typeParam,
+        type: 'wedding',
+        audience,
       })
       .select()
       .single();
@@ -1999,7 +2057,7 @@ export const presentationServiceExtended = {
   },
 
   // Получить все презентации для свадьбы (с секциями)
-  async getPresentationsByWedding(weddingId: string, typeFilter?: string): Promise<any[]> {
+  async getPresentationsByWedding(weddingId: string, audienceFilter?: 'client' | 'contractor'): Promise<any[]> {
     // Проверяем параметры
     if (!weddingId || weddingId === 'undefined') {
       console.error('getPresentationsByWedding: weddingId is undefined');
@@ -2007,14 +2065,17 @@ export const presentationServiceExtended = {
     }
 
     try {
+      console.debug('getPresentationsByWedding called for weddingId:', weddingId);
       let query = supabase
         .from('presentations')
         .select('*, presentation_sections(*)')
         .eq('wedding_id', weddingId)
         .order('created_at', { ascending: false });
 
-      if (typeFilter) {
-        query = query.eq('type', typeFilter) as any;
+      if (audienceFilter === 'contractor') {
+        query = query.or('audience.eq.contractor,type.eq.contractor') as typeof query;
+      } else if (audienceFilter === 'client') {
+        query = query.eq('audience', 'client') as typeof query;
       }
 
       const { data, error } = await query;
@@ -2024,7 +2085,10 @@ export const presentationServiceExtended = {
         return [];
       }
 
-      return data || [];
+      const presentations: any[] = (data || []) as any[];
+      console.debug('getPresentationsByWedding fetched:', presentations);
+
+      return resolvePresentationImageUrls(presentations);
     } catch (error) {
       console.error('Error in getPresentationsByWedding:', error);
       return [];

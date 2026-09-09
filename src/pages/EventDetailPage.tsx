@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
+import { useCustomPresentations } from '../hooks';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { weddingService, taskService, documentService, clientService, presentationService, presentationServiceExtended } from '../services/weddingService';
 import type { Wedding, Task, Document, User } from '../types';
 import { TaskModal, DocumentModal, PresentationModal } from '../components/modals';
+import PresentationViewer from '../components/PresentationViewer';
+import Presentation from '../components/Presentation';
 import Header from '../components/Header';
 import { convertPdfToImages, dataUrlToFile } from '../utils/pdfToImages';
 
@@ -29,6 +32,8 @@ const EventDetailPage = () => {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [editingDocument, setEditingDocument] = useState<Document | null>(null);
   const [uploadingPresentation, setUploadingPresentation] = useState(false);
+  const [presentations, setPresentations] = useState<any[]>([]);
+  const { data: customPresentations = [], refetch: refetchCustomPresentations } = useCustomPresentations(event?.id);
   
   // Состояния для drag and drop
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
@@ -64,6 +69,9 @@ const EventDetailPage = () => {
           tasks,
           documents,
         };
+        // Presentations will be loaded via react-query hook (useCustomPresentations)
+        // copy initial value from hook into local state for compatibility
+        setPresentations(customPresentations || []);
 
         setEvent(weddingData);
       } catch (err) {
@@ -96,6 +104,14 @@ const EventDetailPage = () => {
         tasks,
         documents,
       };
+      // refresh presentations via react-query hook
+      try {
+        await refetchCustomPresentations();
+        setPresentations(customPresentations || []);
+      } catch (err) {
+        console.error('Error reloading presentations:', err);
+        setPresentations([]);
+      }
 
       setEvent(weddingData);
     } catch (err) {
@@ -435,6 +451,7 @@ const EventDetailPage = () => {
       const success = await presentationService.deletePresentation(event.id);
       if (success) {
         await loadEventDetails();
+        await refetchCustomPresentations();
       } else {
         setError('Не удалось удалить презентацию');
       }
@@ -484,6 +501,7 @@ const EventDetailPage = () => {
 
       setShowPresentationModal(false);
       await loadEventDetails();
+      await refetchCustomPresentations();
     } catch (err) {
       console.error('Error uploading presentation:', err);
       setError('Ошибка при загрузке данных');
@@ -824,6 +842,39 @@ const EventDetailPage = () => {
                 </p>
               )}
             </div>
+
+            {/* Uploaded custom presentations (list) */}
+            {presentations && presentations.length > 0 && (
+              presentations.map((p) => (
+                <Presentation
+                  key={p.id}
+                  presentation={{
+                    id: p.id,
+                    wedding_id: p.wedding_id,
+                    type: 'wedding',
+                    title: p.title,
+                    image_urls: p.image_urls,
+                    presentation_sections: (p as any).presentation_sections,
+                  } as any}
+                  currentLanguage={currentLanguage}
+                />
+              ))
+            )}
+
+            {/* Presentation viewer fallback: prefer presentations table entries (with resolved image_urls); fallback to wedding.presentation */}
+            <div className="mt-4">
+              {presentations && presentations.length > 0 ? (
+                <PresentationViewer presentations={presentations} currentLanguage={currentLanguage} />
+              ) : event.presentation && event.presentation.type === 'wedding' && (event.presentation as any).image_urls && (event.presentation as any).image_urls.length > 0 ? (
+                <PresentationViewer presentations={[(event.presentation as any)]} currentLanguage={currentLanguage} />
+              ) : (
+                <div className="text-[#00000080]">Нет изображений</div>
+              )}
+            </div>
+            {/* DEBUG: show raw customPresentations from hook */}
+            {process.env.NODE_ENV === 'development' && (
+              <pre className="text-xs text-black mt-4 p-2 bg-white border">{JSON.stringify(customPresentations, null, 2)}</pre>
+            )}
           </div>
         </div>
       </div>
