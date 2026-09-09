@@ -872,7 +872,7 @@ const EventDetailPage = () => {
               )}
             </div>
             {/* DEBUG: show raw customPresentations from hook */}
-            {process.env.NODE_ENV === 'development' && (
+            {import.meta.env.DEV && (
               <pre className="text-xs text-black mt-4 p-2 bg-white border">{JSON.stringify(customPresentations, null, 2)}</pre>
             )}
           </div>
